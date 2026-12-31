@@ -82,7 +82,9 @@ jobs:
             fi
             sleep 2
           done
-          docker compose up --detach --pull never app web cron
+          # nginx stops if it cannot resolve the app's name, so the app starts first.
+          docker compose up --detach --pull never app
+          docker compose up --detach --pull never web cron
 
       - name: Check app and web
         run: |
