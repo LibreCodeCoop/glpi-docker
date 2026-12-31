@@ -14,3 +14,17 @@ updates:
     directory: /.docker/web
     patterns: ["*"]
     multi-ecosystem-group: all-dependencies
+
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: all-dependencies
+
+  - package-ecosystem: docker-compose
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: all-dependencies
+    ignore:
+      # A new MariaDB series needs a database upgrade, so it is a manual decision.
+      - dependency-name: mariadb
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
