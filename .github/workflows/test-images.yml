@@ -1,0 +1,117 @@
+name: Test GLPI Images
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-images-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    name: Images start and respond
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose-mysql.yml:compose.test.yml
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v4
+
+      - id: vars
+        run: |
+          cp .env.example .env
+          grep -E '^(PHP_BASE_IMAGE|VERSION_GLPI)=' .env.example >> "$GITHUB_OUTPUT"
+
+      # The tags are the ones the compose file uses, so it starts these local builds.
+      - name: Build app
+        uses: docker/build-push-action@v7
+        with:
+          context: .docker/app
+          target: app
+          load: true
+          cache-from: type=gha
+          tags: ghcr.io/librecodecoop/glpi-app:${{ steps.vars.outputs.VERSION_GLPI }}
+          build-args: |
+            PHP_BASE_IMAGE=${{ steps.vars.outputs.PHP_BASE_IMAGE }}
+            version_glpi=${{ steps.vars.outputs.VERSION_GLPI }}
+
+      - name: Build cron
+        uses: docker/build-push-action@v7
+        with:
+          context: .docker/app
+          target: cron
+          load: true
+          cache-from: type=gha
+          tags: ghcr.io/librecodecoop/glpi-cron:${{ steps.vars.outputs.VERSION_GLPI }}
+          build-args: |
+            PHP_BASE_IMAGE=${{ steps.vars.outputs.PHP_BASE_IMAGE }}
+            version_glpi=${{ steps.vars.outputs.VERSION_GLPI }}
+
+      - name: Build web
+        uses: docker/build-push-action@v7
+        with:
+          context: .docker/web
+          load: true
+          tags: ghcr.io/librecodecoop/glpi-web:${{ steps.vars.outputs.VERSION_GLPI }}
+
+      - name: Start GLPI
+        run: |
+          # The example database has its own network, so join it to the one GLPI uses.
+          cat > compose.test.yml <<'EOF'
+          services:
+            mysql:
+              networks:
+                - internal-glpi
+          EOF
+          docker compose up --detach mysql
+          # The app installs GLPI as soon as it starts, so the database must accept connections first.
+          for attempt in $(seq 1 60); do
+            if docker compose exec -T mysql sh -c 'mariadb --host=mysql --user="$MYSQL_USER" --password="$MYSQL_PASSWORD" --execute="SELECT 1" "$MYSQL_DATABASE"'; then
+              break
+            fi
+            sleep 2
+          done
+          # nginx stops if it cannot resolve the app's name, so the app starts first.
+          docker compose up --detach --pull never app
+          docker compose up --detach --pull never web cron
+
+      - name: Check app and web
+        run: |
+          for attempt in $(seq 1 60); do
+            if docker compose logs app 2>&1 | grep -q 'ready to handle connections'; then
+              break
+            fi
+            sleep 5
+          done
+          docker compose exec -T web wget -q -O - http://127.0.0.1/ > login.html
+          grep -o '<title>.*</title>' login.html
+          grep -q 'type="password"' login.html
+
+      - name: Check cron
+        run: |
+          docker compose exec -T cron sh -c 'tr "\0" " " < /proc/1/cmdline' | grep crond
+          docker compose exec -T --user www-data cron php -f /var/www/glpi/front/cron.php
+
+      - name: Check that nothing restarted
+        run: |
+          for service in app web cron; do
+            id="$(docker compose ps --quiet "$service")"
+            state="$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$id")"
+            echo "$service: $state"
+            test "$state" = 'running 0'
+          done
+
+      - name: Print logs
+        if: always()
+        run: docker compose logs --no-color

@@ -56,3 +56,5 @@ services:
       - MYSQL_PASSWORD
     volumes:
       - ./volumes/glpi:/var/www/glpi
+      - ./volumes/var:${GLPI_VAR_DIR:-/var/www/var}
+      - ./volumes/config:${GLPI_CONFIG_DIR:-/var/www/config}
