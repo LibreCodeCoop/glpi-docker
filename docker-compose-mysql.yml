@@ -4,7 +4,7 @@ networks:
 
 services:
   mysql:
-    image: mariadb:11.0.2
+    image: mariadb:11.0.6
     volumes:
       - ./.docker/mysql/conf:/etc/mysql/conf.d
       - ./volumes/mysql/dump:/docker-entrypoint-initdb.d
