@@ -75,7 +75,13 @@ jobs:
                 - internal-glpi
           EOF
           docker compose up --detach mysql
-          timeout 120 sh -c 'until docker compose exec -T mysql healthcheck.sh --connect --innodb_initialized; do sleep 2; done'
+          # The app installs GLPI as soon as it starts, so the database must accept connections first.
+          for attempt in $(seq 1 60); do
+            if docker compose exec -T mysql sh -c 'mariadb --host=mysql --user="$MYSQL_USER" --password="$MYSQL_PASSWORD" --execute="SELECT 1" "$MYSQL_DATABASE"'; then
+              break
+            fi
+            sleep 2
+          done
           docker compose up --detach --pull never app web cron
 
       - name: Check app and web
